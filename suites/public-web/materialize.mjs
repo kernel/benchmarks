@@ -2,9 +2,9 @@ import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [sourcePath, output, selection] = process.argv.slice(2);
+const [sourcePath, output, selection, explicitRevision] = process.argv.slice(2);
 const source = resolve(sourcePath);
-const revision = readFileSync(join(source, "SOURCE_SHA"), "utf8").trim();
+const revision = explicitRevision || readFileSync(join(source, "SOURCE_SHA"), "utf8").trim();
 const load = (file) => import(pathToFileURL(join(source, file)).href);
 const { loadIntents, loadSchema, resolveFixture, pastDates, fill } = await load("bench/lib/intents.mjs");
 const { registeredTools, composeBatch } = await load("bench/lib/tools.mjs");
