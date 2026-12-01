@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -40,6 +41,28 @@ def preflight() -> None:
         raise SystemExit(f"public-web needs Node.js 22.13 or later, found {version}")
 
 
+def _local_source(source_dir: str) -> tuple[Path, str]:
+    source = Path(source_dir).expanduser().resolve()
+    if not source.is_dir():
+        raise SystemExit(f"PUBLIC_WEB_SOURCE_DIR is not a directory: {source}")
+    head = subprocess.run(
+        ["git", "-C", str(source), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+    )
+    if head.returncode != 0:
+        return source, "local"
+    sha = head.stdout.strip()
+    status = subprocess.run(
+        ["git", "-C", str(source), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+    )
+    if status.returncode == 0 and status.stdout.strip():
+        return source, f"{sha}-dirty"
+    return source, sha
+
+
 def generate(task_ids: list[str] | None, out_dir: Path) -> list[Path]:
     preflight()
     source_config = tomllib.loads((HERE / "source.toml").read_text())
@@ -47,11 +70,15 @@ def generate(task_ids: list[str] | None, out_dir: Path) -> list[Path]:
     unknown = set(selected) - set(source_config["tasks"])
     if unknown:
         raise SystemExit(f"Unknown public-web tasks: {', '.join(sorted(unknown))}")
+    local_dir = os.environ.get("PUBLIC_WEB_SOURCE_DIR", "").strip()
     with tempfile.TemporaryDirectory() as tmp:
-        source = Path(tmp) / "source"
-        sha = fetch_source(source_config["repository"], source_config["revision"], source)
-        if sha != source_config["revision"]:
-            raise SystemExit("public-web source revision must be an exact commit SHA")
+        if local_dir:
+            source, sha = _local_source(local_dir)
+        else:
+            source = Path(tmp) / "source"
+            sha = fetch_source(source_config["repository"], source_config["revision"], source)
+            if sha != source_config["revision"]:
+                raise SystemExit("public-web source revision must be an exact commit SHA")
         materialized = Path(tmp) / "tasks"
         subprocess.run(
             [
@@ -60,6 +87,7 @@ def generate(task_ids: list[str] | None, out_dir: Path) -> list[Path]:
                 str(source),
                 str(materialized),
                 json.dumps(selected),
+                sha,
             ],
             check=True,
         )

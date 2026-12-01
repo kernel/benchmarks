@@ -150,7 +150,9 @@ The catalog, task definitions, eligible tool batches and grader come from one ex
 `kernel/xwebmcp` revision in [suites/public-web/source.toml](suites/public-web/source.toml).
 Task-specific development-branch references are not followed. Kernel MCP is independently
 pinned in the three arm files. This runs in this repository's Harbor harness; it does not
-run xwebmcp's development-eval runner or depend on an unmerged PR.
+run xwebmcp's development-eval runner or depend on an unmerged PR. For local iteration against
+an uncommitted `xwebmcp` working tree, set `PUBLIC_WEB_SOURCE_DIR=/path/to/xwebmcp`; the
+checkout is read without modification and recorded as `<sha>-dirty` (or `<sha>` when clean).
 
 Prepare all arms without credentials, then smoke-test one task before a full paid run:
 

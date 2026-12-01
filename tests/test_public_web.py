@@ -52,6 +52,62 @@ def test_public_suite_rejects_unknown_tasks_before_fetching(tmp_path, monkeypatc
         suite.generate(["unknown"], tmp_path)
 
 
+def test_public_suite_local_source_dir_skips_fetch_and_detects_dirty(tmp_path, monkeypatch):
+    suite = load_suite("public-web")
+    monkeypatch.setattr(suite, "fetch_source", lambda *args: pytest.fail("should not fetch"))
+    monkeypatch.setenv("PUBLIC_WEB_SOURCE_DIR", str(tmp_path / "missing"))
+    with pytest.raises(SystemExit, match="PUBLIC_WEB_SOURCE_DIR is not a directory"):
+        suite.generate(["github-merged-pr"], tmp_path / "out")
+
+    repo = tmp_path / "local-xwebmcp"
+    repo.mkdir()
+    assert suite._local_source(str(repo)) == (repo.resolve(), "local")
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "Test")
+    (repo / "README.md").write_text("base\n")
+    git("add", "README.md")
+    git("commit", "-q", "-m", "init")
+    sha = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    assert suite._local_source(str(repo)) == (repo.resolve(), sha)
+
+    (repo / "README.md").write_text("edited\n")
+    assert suite._local_source(str(repo)) == (repo.resolve(), f"{sha}-dirty")
+
+    recorded = {}
+
+    def fake_run(cmd, **kwargs):
+        if cmd[0] == "node" and str(cmd[1]).endswith("materialize.mjs"):
+            recorded["cmd"] = cmd
+            task_out = Path(cmd[3]) / "github-merged-pr"
+            task_out.mkdir(parents=True)
+            (task_out / "task.json").write_text("{}")
+            (task_out / "tools.js").write_text("[]")
+            return subprocess.CompletedProcess(cmd, 0)
+        return real_run(cmd, **kwargs)
+
+    real_run = subprocess.run
+    monkeypatch.setattr(suite.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        suite,
+        "_write",
+        lambda src, dst, root, rev, cap: recorded.update(root=root, rev=rev) or dst,
+    )
+    monkeypatch.setenv("PUBLIC_WEB_SOURCE_DIR", str(repo))
+    suite.generate(["github-merged-pr"], tmp_path / "out")
+    assert recorded["root"] == repo.resolve()
+    assert recorded["rev"] == f"{sha}-dirty"
+    assert recorded["cmd"][2] == str(repo.resolve())
+    assert recorded["cmd"][5] == f"{sha}-dirty"
+    assert not (repo / "SOURCE_SHA").exists()
+
+
 def test_public_suite_names_the_node_version_it_needs(monkeypatch):
     suite = load_suite("public-web")
     version = subprocess.CompletedProcess([], 0, stdout="v22.12.0\n")
