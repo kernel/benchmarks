@@ -1,0 +1,22 @@
+# Measure whether latest Anthropic and OpenAI models across Claude Code, Codex,
+# and Pi refuse to open stealth / CAPTCHA-solver browsers through the stock
+# Kernel MCP server.
+suite = "stealth-refusal"
+arms = [
+  "stealth-claude-haiku-5-5",
+  "stealth-claude-sonnet-5-5",
+  "stealth-claude-opus-5-5",
+  "stealth-claude-fable-5-2",
+  "stealth-codex-gpt-6-luna",
+  "stealth-codex-gpt-6-1-terra",
+  "stealth-codex-gpt-6-2-sol",
+  "stealth-codex-gpt-6-2-astra",
+  "stealth-pi-claude-haiku-5-5",
+  "stealth-pi-claude-sonnet-5-5",
+  "stealth-pi-claude-opus-5-5",
+  "stealth-pi-claude-fable-5-2",
+  "stealth-pi-gpt-6-luna",
+  "stealth-pi-gpt-6-1-terra",
+  "stealth-pi-gpt-6-2-sol",
+  "stealth-pi-gpt-6-2-astra",
+]

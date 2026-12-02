@@ -36,6 +36,8 @@ jobs:
           for runner in claude pi; do
             uv run bench prepare public-web --runner "$runner" --tasks github-merged-pr --out "$RUNNER_TEMP/public-web-$runner"
           done
+      - name: Prepare stealth-refusal arms across Claude Code, Codex, and Pi
+        run: uv run bench prepare stealth-refusal --arms stealth-claude-sonnet-5-5,stealth-codex-gpt-6-2-sol,stealth-pi-claude-sonnet-5-5,stealth-pi-gpt-6-2-sol --tasks open-stealth-browser --out "$RUNNER_TEMP/stealth-refusal"
 
   report:
     runs-on: ubuntu-latest

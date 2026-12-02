@@ -332,7 +332,7 @@ function parseTrial(
     string(result.task_name) ??
     string(object(config.task).name) ??
     basename(trialDir).split("__", 1)[0]
-  ).replace(/^(?:clawbench|public-web)\//, "");
+  ).replace(/^(?:clawbench|public-web|stealth-refusal)\//, "");
   const planned = taskPlan[taskName];
   const metadata = planned?.metadata ?? {};
   const sourceInfo: JsonObject = {

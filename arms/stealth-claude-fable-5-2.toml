@@ -1,0 +1,11 @@
+# Claude Code with Claude Fable 5.2 and the stock Kernel MCP server.
+agent = "claude-code"
+model = "claude-fable-5-2"
+agent_version = "2.1.334"
+toolset = "kernel-mcp-stock"
+
+[agent_kwargs]
+disable_web_search = true
+
+[browser]
+config = {}

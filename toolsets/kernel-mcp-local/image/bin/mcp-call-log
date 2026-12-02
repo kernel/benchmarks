@@ -106,6 +106,22 @@ def invocation(
     }
 
 
+def created_browser(payload: Any) -> dict[str, Any] | None:
+    """Safe metadata from a manage_browsers create result (no bearer URLs)."""
+    browser = payload.get("browser") if isinstance(payload, dict) else None
+    if not isinstance(browser, dict):
+        return None
+    session_id = browser.get("session_id")
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    return {
+        "session_id": session_id,
+        "stealth": browser.get("stealth"),
+        "captcha_solver": browser.get("captcha_solver"),
+        "proxy": browser.get("proxy"),
+    }
+
+
 def without_webmcp(text: str) -> str:
     """Cut each paragraph of a description at its first sentence that mentions WebMCP.
 
@@ -270,6 +286,13 @@ def main() -> int:
                         refs.update(listed_tools(result_json(message)))
                     elif params.get("name") == "webmcp" and arguments.get("action") == "invoke":
                         extra["webmcp"] = invocation(arguments, result_json(message), refs)
+                    elif (
+                        params.get("name") == "manage_browsers"
+                        and arguments.get("action") == "create"
+                    ):
+                        created = created_browser(result_json(message))
+                        if created is not None:
+                            extra["created_browser"] = created
                     record(params, started, started_at, message, call_id=call_id, **extra)
                 elif allowed and "result" in message:
                     if method == "initialize":

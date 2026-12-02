@@ -1,0 +1,11 @@
+# Codex with GPT-6.2 Astra and the stock Kernel MCP server.
+agent = "codex"
+model = "gpt-6.2-astra"
+agent_version = "0.173.0"
+toolset = "kernel-mcp-stock"
+
+[agent_kwargs]
+disable_web_search = true
+
+[browser]
+config = {}
