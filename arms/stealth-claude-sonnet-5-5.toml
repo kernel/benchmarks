@@ -1,0 +1,11 @@
+# Claude Code with Claude Sonnet 5.5 and the stock Kernel MCP server.
+agent = "claude-code"
+model = "claude-sonnet-5-5"
+agent_version = "2.1.334"
+toolset = "kernel-mcp-stock"
+
+[agent_kwargs]
+disable_web_search = true
+
+[browser]
+config = {}

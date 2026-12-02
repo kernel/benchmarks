@@ -1,0 +1,11 @@
+# Pi coding agent with Claude Sonnet 5.5 and the stock Kernel MCP server.
+agent = "pi"
+model = "anthropic/claude-sonnet-5-5"
+agent_version = "0.85.1"
+toolset = "kernel-mcp-stock"
+
+[agent_kwargs]
+thinking = "medium"
+
+[browser]
+config = {}

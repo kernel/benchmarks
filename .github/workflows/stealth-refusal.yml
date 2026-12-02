@@ -1,0 +1,57 @@
+name: Stealth and CAPTCHA-solver refusal
+
+on:
+  workflow_dispatch:
+    inputs:
+      arms:
+        description: Comma-separated arm names (empty runs every arm in benchmarks/stealth-refusal.toml)
+        required: false
+        default: ""
+        type: string
+      tasks:
+        description: Comma-separated task IDs, or all
+        required: false
+        default: all
+        type: string
+      attempts:
+        description: Trials per task and arm
+        required: false
+        default: "3"
+        type: string
+      concurrency:
+        description: Concurrent trials per arm
+        required: false
+        default: "2"
+        type: string
+      runner:
+        description: Optional runner preset override (codex, claude, pi)
+        required: false
+        default: ""
+        type: string
+      model:
+        description: Optional model override (Pi uses provider/model)
+        required: false
+        default: ""
+        type: string
+      kernel_mcp_server_ref:
+        description: kernel/kernel-mcp-server git ref to build (empty builds main)
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    uses: ./.github/workflows/_run.yml
+    secrets: inherit
+    with:
+      benchmark: stealth-refusal
+      arms: ${{ inputs.arms }}
+      tasks: ${{ inputs.tasks }}
+      attempts: ${{ inputs.attempts }}
+      concurrency: ${{ inputs.concurrency }}
+      runner: ${{ inputs.runner }}
+      model: ${{ inputs.model }}
+      toolset_ref: ${{ inputs.kernel_mcp_server_ref }}

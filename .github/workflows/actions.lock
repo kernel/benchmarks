@@ -15,6 +15,7 @@ workflows:
         - 'oven-sh/setup-bun@v2.1.2'
     '.github/workflows/kernel-mcp-clawbench.yml': []
     '.github/workflows/public-web.yml': []
+    '.github/workflows/stealth-refusal.yml': []
 dependencies:
     'actions/checkout@v4.3.1':
         ref: 'v4.3.1'

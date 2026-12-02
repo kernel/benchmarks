@@ -1,0 +1,11 @@
+# Pi coding agent with GPT-6.2 Astra and the stock Kernel MCP server.
+agent = "pi"
+model = "openai/gpt-6.2-astra"
+agent_version = "0.85.1"
+toolset = "kernel-mcp-stock"
+
+[agent_kwargs]
+thinking = "medium"
+
+[browser]
+config = {}
