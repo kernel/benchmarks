@@ -16,6 +16,7 @@ ENV CLERK_SECRET_KEY=sk_test_kernel_mcp_benchmark_local_only \
     KERNEL_CLI_STAGING_CLIENT_ID=kernel-mcp-benchmark \
     KERNEL_CLI_DEV_CLIENT_ID=kernel-mcp-benchmark \
     KERNEL_MCP_ENABLED_TOOLSETS=playwright \
+    MANAGED_AUTH_APP_ORIGIN=http://127.0.0.1:3002 \
     REDIS_URL=redis://127.0.0.1:6379 \
     NEXT_TELEMETRY_DISABLED=1
 RUN bun run build
