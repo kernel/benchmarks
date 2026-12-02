@@ -1,5 +1,5 @@
 repository = "https://github.com/kernel/xwebmcp"
-revision = "e4e30fc86d44790bd4df441ef6b205155836b5c1"
+revision = "3172efa41938398af1ce8ab8e6221a871eccfb04"
 
 tasks = [
   "github-repo-details",
