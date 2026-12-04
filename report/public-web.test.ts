@@ -787,3 +787,141 @@ test("interval and sign-test statistics", () => {
   expect(signTest(4, 5)).toBeCloseTo(0.375);
   expect(signTest(0, 0)).toBeUndefined();
 });
+
+test("split metadata propagates to trials, Braintrust rows and per-split summary tables", () => {
+  const multiDir = job([
+    {
+      task: "train-task",
+      reward: 1,
+      seconds: 20,
+      source: { split: "train", grading: "pinned rules" },
+    },
+    {
+      task: "val-task",
+      reward: 0,
+      seconds: 40,
+      source: { split: "val", grading: "end state" },
+    },
+    {
+      task: "test-task",
+      reward: 1,
+      seconds: 30,
+      source: { split: "test", grading: "shape/range rules" },
+    },
+  ]);
+  writeFileSync(
+    join(multiDir, "result.json"),
+    JSON.stringify({ n_total_trials: 4, stats: {} }),
+  );
+  writeFileSync(
+    join(multiDir, "task-plan.json"),
+    JSON.stringify({
+      "train-task": {
+        attempts: 1,
+        source: "public-web",
+        metadata: { grading: "pinned rules", split: "train" },
+      },
+      "val-task": {
+        attempts: 2,
+        source: "public-web",
+        metadata: { grading: "end state", split: "val" },
+      },
+      "test-task": {
+        attempts: 1,
+        source: "public-web",
+        metadata: { grading: "shape/range rules", split: "test" },
+      },
+    }),
+  );
+  // Missing source.json on an errored trial still inherits split from task-plan.json.
+  rmSync(join(multiDir, "trial-1/steps/run/verifier/source.json"));
+  const multiArm = readBenchmarkArm({ name: "treatment", path: multiDir });
+  expect(multiArm.trials.map((trial) => [trial.taskName, trial.split])).toEqual(
+    [
+      ["test-task", "test"],
+      ["train-task", "train"],
+      ["val-task", "val"],
+    ],
+  );
+
+  const [summary] = summarizePublicWeb([multiArm]);
+  expect(summary.splits.map((entry) => entry.split)).toEqual([
+    "train",
+    "val",
+    "test",
+  ]);
+  expect(summary.splits).toMatchObject([
+    {
+      split: "train",
+      recorded: 1,
+      intended: 1,
+      checked: { passes: 1, intended: 1 },
+      formatOnly: { passes: 0, intended: 0 },
+    },
+    {
+      split: "val",
+      recorded: 1,
+      intended: 2,
+      checked: { passes: 0, intended: 2 },
+      formatOnly: { passes: 0, intended: 0 },
+    },
+    {
+      split: "test",
+      recorded: 1,
+      intended: 1,
+      checked: { passes: 0, intended: 0 },
+      formatOnly: { passes: 1, intended: 1 },
+    },
+  ]);
+
+  const multiReport = renderMarkdown(
+    "public-web",
+    [summarizeArm(multiArm)],
+    undefined,
+    {},
+    [multiArm],
+  );
+  expect(multiReport).toContain("### Per split");
+  expect(multiReport).toContain("| train | treatment | 1/1 | 1/1");
+  expect(multiReport).toContain("| val | treatment | 1/2 | 0/2");
+  expect(multiReport).toContain(
+    "| test | treatment | 1/1 | — | 1/1 | 30s | 30s |",
+  );
+  expect(multiReport).toContain("| Task | Arm | Split | Grading |");
+  expect(multiReport).toContain("Splits: train, val, test.");
+
+  const evalEvents = buildExperimentEvents([multiArm], "split-exp").filter(
+    (event) => event.span_attributes.type === "eval",
+  );
+  expect(
+    evalEvents.map((event) => [
+      (event.input as { taskName: string }).taskName,
+      event.metadata?.split,
+    ]),
+  ).toEqual([
+    ["test-task", "test"],
+    ["train-task", "train"],
+    ["val-task", "val"],
+  ]);
+
+  // A single-split run omits the redundant per-split table but still records its split.
+  const singleDir = job([
+    {
+      task: "train-task",
+      reward: 1,
+      seconds: 15,
+      source: { split: "train", grading: "pinned rules" },
+    },
+  ]);
+  const singleArm = readBenchmarkArm({ name: "treatment", path: singleDir });
+  const singleReport = renderMarkdown(
+    "public-web",
+    [summarizeArm(singleArm)],
+    undefined,
+    {},
+    [singleArm],
+  );
+  expect(singleReport).not.toContain("### Per split");
+  expect(singleReport).toContain("| Task | Arm | Split | Grading |");
+  expect(singleReport).toContain("Split: train.");
+});

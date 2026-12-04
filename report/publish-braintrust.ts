@@ -7,6 +7,7 @@ import {
   type BenchmarkPhase,
   type BenchmarkTrial,
   parseArmSpec,
+  presentSplits,
   readBenchmarkArm,
   selectPrimaryReward,
   summarizeArm,
@@ -205,6 +206,7 @@ function trialMetadata(trial: BenchmarkTrial): Record<string, unknown> {
     kernelMcpSha: trial.kernelMcpSha,
     sourceRevision: trial.sourceRevision,
     taskGrading: trial.taskGrading,
+    split: trial.split,
     errorClass: trial.errorClass,
     rewards: trial.rewards,
     rawRewards: trial.rawRewards,
@@ -562,12 +564,14 @@ function withholdUnsafe(value: unknown, withheld: { count: number }): unknown {
 }
 
 function experimentMetadata(arms: BenchmarkArm[]): Record<string, unknown> {
+  const splits = presentSplits(arms);
   return {
     benchmark: process.env.BENCHMARK_NAME,
     environment: process.env.GITHUB_ACTIONS ? "ci" : "local",
     gitSha: process.env.GITHUB_SHA,
     githubRunId: process.env.GITHUB_RUN_ID,
     githubRunAttempt: process.env.GITHUB_RUN_ATTEMPT,
+    ...(splits.length > 0 ? { splits } : {}),
     benchByArm: Object.fromEntries(
       arms.map((arm) => [arm.name, summarizeArm(arm)]),
     ),

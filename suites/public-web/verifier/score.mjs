@@ -80,6 +80,7 @@ async function main() {
     "source.json": {
       sha: task.source_sha, grading: task.grading, task: task.intent.id, domain: task.intent.domain,
       stage: task.intent.stage, agreement: task.intent.agreement ?? null, limits: task.limits ?? null,
+      ...(task.split ? { split: task.split } : {}),
     },
     "page-error.json": result.pageError,
   };

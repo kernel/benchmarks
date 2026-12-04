@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import shutil
 import subprocess
 import threading
@@ -18,6 +19,29 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+
+
+def _rev_label(spec: str) -> str:
+    candidate = Path(spec).expanduser()
+    if candidate.exists() or spec.startswith(("/", "./", "../", "~")):
+        raw = candidate.resolve().name
+    elif re.fullmatch(r"[0-9a-fA-F]{12,40}", spec):
+        raw = spec[:8].lower()
+    else:
+        raw = spec
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", raw).strip(".-")
+    return slug[:24]
+
+
+def revision_pair_arms(base_arm: str, rev_a: str, rev_b: str) -> tuple[str, str]:
+    """Build two distinct filesystem-safe arm names for comparing two source revisions."""
+    label_a = _rev_label(rev_a)
+    label_b = _rev_label(rev_b)
+    if not label_a or not label_b or label_a == label_b:
+        suffix_a = f"a-{label_a}" if label_a else "a"
+        suffix_b = f"b-{label_b}" if label_b else "b"
+        return f"{base_arm}-{suffix_a}", f"{base_arm}-{suffix_b}"
+    return f"{base_arm}-{label_a}", f"{base_arm}-{label_b}"
 
 
 def balanced_orders(count: int, rng: random.Random) -> list[bool]:

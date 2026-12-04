@@ -5,6 +5,7 @@ import {
   type ArmSummary,
   type BenchmarkArm,
   parseArmSpec,
+  presentSplits,
   readBenchmarkArm,
   summarizeArm,
 } from "./results";
@@ -161,12 +162,14 @@ function main(): void {
         unknown
       >)
     : undefined;
+  const splits = presentSplits(arms);
   const result = {
     benchmark: process.env.BENCHMARK_NAME,
     generatedAt: new Date().toISOString(),
     arms: summaries,
     statuses: options.statuses,
     publication,
+    ...(splits.length > 0 ? { splits } : {}),
     ...(options.title === "public-web" || isPublicWeb(arms)
       ? { publicWeb: summarizePublicWeb(arms) }
       : {}),

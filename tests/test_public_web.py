@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from harness import cli, pairs
 from harness.definitions import load_arm, load_benchmark, load_suite, load_toolset
-from harness.run import PreparedArm, harbor_command, prepare, run
+from harness.run import PreparedArm, harbor_command, prepare, run, task_plan
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "toolsets/kernel-mcp-local/image/bin"
@@ -30,8 +31,13 @@ def test_public_arms_change_only_the_approach():
     assert all(arm.agent_kwargs == {"disable_web_search": True} for arm in arms)
     assert all(len(arm.toolset_ref) == 40 for arm in arms)
     source = tomllib.loads((ROOT / "suites/public-web/source.toml").read_text())
+    suite = load_suite("public-web")
+    all_tasks, task_to_split, splits = suite.load_splits(source)
     assert len(source["revision"]) == 40
-    assert len(source["tasks"]) == 9
+    assert set(splits) == {"train", "val", "test"}
+    assert len(all_tasks) == 9
+    assert len(task_to_split) == 9
+    assert all(len(splits[name]) == 3 for name in ("train", "val", "test"))
     assert source["max_cost_usd"] > 0
 
 
@@ -97,12 +103,15 @@ def test_public_suite_local_source_dir_skips_fetch_and_detects_dirty(tmp_path, m
     monkeypatch.setattr(
         suite,
         "_write",
-        lambda src, dst, root, rev, cap: recorded.update(root=root, rev=rev) or dst,
+        lambda src, dst, root, rev, cap, split=None: (
+            recorded.update(root=root, rev=rev, split=split) or dst
+        ),
     )
     monkeypatch.setenv("PUBLIC_WEB_SOURCE_DIR", str(repo))
     suite.generate(["github-merged-pr"], tmp_path / "out")
     assert recorded["root"] == repo.resolve()
     assert recorded["rev"] == f"{sha}-dirty"
+    assert recorded["split"] == "val"
     assert recorded["cmd"][2] == str(repo.resolve())
     assert recorded["cmd"][5] == f"{sha}-dirty"
     assert not (repo / "SOURCE_SHA").exists()
@@ -146,11 +155,14 @@ def test_suite_writes_harbor_task_and_keeps_injection_outside_image(tmp_path):
     }
     (task_source / "task.json").write_text(json.dumps(task))
     (task_source / "tools.js").write_text("[]")
-    task_dir = suite._write(task_source, tmp_path / "tasks/test", source, "a" * 40, 2.0)
+    task_dir = suite._write(
+        task_source, tmp_path / "tasks/test", source, "a" * 40, 2.0, split="val"
+    )
     config = tomllib.loads((task_dir / "task.toml").read_text())
     assert config["source"] == "public-web"
     assert config["metadata"]["limits"] == {"browser_calls": 40, "cost_usd": 2.0}
     assert config["metadata"]["xwebmcp_sha"] == "a" * 40
+    assert config["metadata"]["split"] == "val"
     assert config["environment"]["mcp_servers"][0]["name"] == "bench"
     assert (task_dir / "xwebmcp-tools.js").exists()
     assert not (task_dir / "environment/bench/tools.js").exists()
@@ -167,6 +179,7 @@ def test_suite_writes_harbor_task_and_keeps_injection_outside_image(tmp_path):
     ]
     assert not any("pinned-answer" in path.read_text() for path in image)
     start = json.loads((task_dir / "environment/bench/start.json").read_text())
+    assert "split" not in start
     assert start["intent"] == {
         "id": "test",
         "domain": "example.com",
@@ -175,7 +188,10 @@ def test_suite_writes_harbor_task_and_keeps_injection_outside_image(tmp_path):
     }
     tests = task_dir / "steps/run/tests"
     assert "pinned-answer" in (tests / "task.json").read_text()
-    assert json.loads((tests / "task.json").read_text())["limits"]["browser_calls"] == 40
+    tests_task = json.loads((tests / "task.json").read_text())
+    assert tests_task["limits"]["browser_calls"] == 40
+    assert tests_task["split"] == "val"
+    assert task_plan(tmp_path / "tasks", 2)["test"]["metadata"]["split"] == "val"
     assert (tests / "upstream/bench/grade.mjs").exists()
     assert {"score.mjs", "api.mjs"} <= {path.name for path in tests.iterdir()}
     assert "node /tests/score.mjs" in (tests / "test.sh").read_text()
@@ -790,3 +806,218 @@ for line in sys.stdin:
         "`await page.locator('main').ariaSnapshot()`."
     )
     assert properties["session_id"] == PLAYWRIGHT_TOOL["inputSchema"]["properties"]["session_id"]
+
+
+def test_public_splits_validate_disjointness_and_legacy_flat_tasks():
+    suite = load_suite("public-web")
+    source = tomllib.loads((ROOT / "suites/public-web/source.toml").read_text())
+    all_tasks, task_to_split, splits = suite.load_splits(source)
+    assert len(all_tasks) == len(set(all_tasks)) == 9
+    assert set(splits["train"]).isdisjoint(splits["val"])
+    assert set(splits["train"]).isdisjoint(splits["test"])
+    assert set(splits["val"]).isdisjoint(splits["test"])
+    for name, items in splits.items():
+        assert all(task_to_split[task] == name for task in items)
+
+    with pytest.raises(SystemExit, match="Overlapping public-web task"):
+        suite.load_splits({"splits": {"train": ["a"], "val": ["a"], "test": ["b"]}})
+    with pytest.raises(SystemExit, match="Duplicate public-web task"):
+        suite.load_splits({"splits": {"train": ["a", "a"], "val": [], "test": []}})
+    with pytest.raises(SystemExit, match="Unknown public-web splits"):
+        suite.load_splits({"splits": {"train": ["a"], "dev": ["b"]}})
+    with pytest.raises(SystemExit, match="both tasks and"):
+        suite.load_splits({"tasks": ["a"], "splits": {"train": ["a"]}})
+
+    flat = {"tasks": ["a", "b"]}
+    assert suite.resolve_tasks(flat, None, split=None) == (["a", "b"], {})
+    assert suite.resolve_tasks(flat, ["b"], split="all") == (["b"], {})
+    with pytest.raises(SystemExit, match="does not define splits"):
+        suite.resolve_tasks(flat, None, split="train")
+
+
+def test_public_split_filtering_and_conflict_rejection(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import harness.run as runner
+
+    suite = load_suite("public-web")
+    source = tomllib.loads((ROOT / "suites/public-web/source.toml").read_text())
+    train_tasks, mapping = suite.resolve_tasks(source, None, split="train")
+    assert train_tasks == source["splits"]["train"]
+    assert all(mapping[task] == "train" for task in train_tasks)
+
+    all_tasks, _ = suite.resolve_tasks(source, None, split="all")
+    assert len(all_tasks) == 9
+
+    one_train = source["splits"]["train"][0]
+    one_val = source["splits"]["val"][0]
+    assert suite.resolve_tasks(source, [one_train], split="train")[0] == [one_train]
+    with pytest.raises(SystemExit, match=f"Tasks outside split 'train': {one_val} \\(in val\\)"):
+        suite.resolve_tasks(source, [one_val], split="train")
+    with pytest.raises(SystemExit, match="Unknown public-web tasks: missing"):
+        suite.resolve_tasks(source, ["missing"], split="train")
+    with pytest.raises(SystemExit, match="Unknown split"):
+        suite.resolve_tasks(source, None, split="dev")
+
+    def legacy_generate(ids, output):
+        (output / "one").mkdir(parents=True)
+        return [output / "one"]
+
+    monkeypatch.setattr(
+        runner, "load_suite", lambda name: SimpleNamespace(generate=legacy_generate)
+    )
+    monkeypatch.setattr(runner, "configure_tasks", lambda tasks, browser: {})
+    monkeypatch.setattr(
+        runner, "load_toolset", lambda name: SimpleNamespace(apply=lambda *a, **kw: None)
+    )
+    assert len(prepare("public-web", ["public-control"], None, tmp_path / "all", split="all")) == 1
+    with pytest.raises(SystemExit, match="does not support --split"):
+        prepare("public-web", ["public-control"], None, tmp_path / "train", split="train")
+
+
+def test_public_suite_source_ref_supports_local_path_and_git_rev(tmp_path, monkeypatch):
+    suite = load_suite("public-web")
+    local = tmp_path / "local-xwebmcp"
+    local.mkdir()
+    fetched = []
+
+    def fake_fetch(repo, ref, dest):
+        dest.mkdir()
+        fetched.append(ref)
+        return "c" * 40
+
+    def fake_run(cmd, **kwargs):
+        if cmd[0] == "node" and str(cmd[1]).endswith("materialize.mjs"):
+            for task_id in json.loads(cmd[4]):
+                task_out = Path(cmd[3]) / task_id
+                task_out.mkdir(parents=True)
+                (task_out / "task.json").write_text("{}")
+                (task_out / "tools.js").write_text("[]")
+            return subprocess.CompletedProcess(cmd, 0)
+        return real_run(cmd, **kwargs)
+
+    real_run = subprocess.run
+    seen = []
+    monkeypatch.setattr(suite, "fetch_source", fake_fetch)
+    monkeypatch.setattr(suite.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        suite,
+        "_write",
+        lambda src, dst, root, rev, cap, split=None: (
+            seen.append((dst.name, root, rev, split)) or dst
+        ),
+    )
+    # Explicit source_ref overrides PUBLIC_WEB_SOURCE_DIR.
+    monkeypatch.setenv("PUBLIC_WEB_SOURCE_DIR", str(tmp_path / "ignored"))
+    suite.generate(None, tmp_path / "out-local", split="train", source_ref=str(local))
+    assert not fetched
+    assert all(
+        root == local.resolve() and rev == "local" and split == "train"
+        for _, root, rev, split in seen
+    )
+
+    seen.clear()
+    suite.generate(
+        ["github-merged-pr"], tmp_path / "out-rev", split="val", source_ref="feature/branch"
+    )
+    assert fetched == ["feature/branch"]
+    assert seen == [("github-merged-pr", seen[0][1], "c" * 40, "val")]
+
+
+def test_compare_revs_prepares_and_runs_matched_pairs(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import harness.run as runner
+
+    assert pairs.revision_pair_arms("public-treatment", "a" * 40, "b" * 40) == (
+        "public-treatment-aaaaaaaa",
+        "public-treatment-bbbbbbbb",
+    )
+    assert pairs.revision_pair_arms("public-treatment", "/tmp/x/xwebmcp", "/tmp/y/xwebmcp") == (
+        "public-treatment-a-xwebmcp",
+        "public-treatment-b-xwebmcp",
+    )
+    assert pairs.revision_pair_arms("public-treatment", "main", "feat/new-tools") == (
+        "public-treatment-main",
+        "public-treatment-feat-new-tools",
+    )
+    assert cli._compare_revs("revA, revB") == ("revA", "revB")
+    for bad in ("only-one", "a,b,c", "a,", ",b", "same,same"):
+        with pytest.raises(SystemExit, match="--compare-revs"):
+            cli._compare_revs(bad)
+
+    generated = []
+
+    def fake_generate(ids, output, *, split=None, source_ref=None):
+        generated.append((ids, split, source_ref))
+        for task in ("alpha", "beta"):
+            (output / task).mkdir(parents=True)
+            (output / task / "task.toml").write_text(
+                f'source = "public-web"\n[metadata]\ngrading = "pinned rules"\nsplit = "{split}"\nxwebmcp_sha = "{source_ref}"\n'
+            )
+        return [output / "alpha", output / "beta"]
+
+    monkeypatch.setattr(runner.preflight, "check_kernel_project", lambda: None)
+    monkeypatch.setattr(
+        runner,
+        "load_suite",
+        lambda name: SimpleNamespace(preflight=lambda: None, generate=fake_generate),
+    )
+    monkeypatch.setattr(runner, "configure_tasks", lambda tasks, browser: {})
+    monkeypatch.setattr(
+        runner, "load_toolset", lambda name: SimpleNamespace(apply=lambda *a, **kw: None)
+    )
+
+    with pytest.raises(SystemExit, match="at most one arm"):
+        prepare(
+            "public-web",
+            ["public-control", "public-treatment"],
+            None,
+            tmp_path / "bad",
+            compare_revs=("a" * 40, "b" * 40),
+        )
+
+    started = []
+
+    def fake_harbor(command, stdout, stderr):
+        option = lambda name: command[command.index(name) + 1]  # noqa: E731
+        task, job = Path(option("--path")), Path(option("--jobs-dir")) / option("--job-name")
+        started.append((task.parent.name, option("--job-name")))
+        trial = job / f"{task.name}__{len(started)}"
+        trial.mkdir(parents=True)
+        (trial / "result.json").write_text(json.dumps({"exception_info": None}))
+        (job / "result.json").write_text(json.dumps({"stats": {"n_retries": 0}}))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(pairs.subprocess, "run", fake_harbor)
+    jobs = tmp_path / "jobs"
+    statuses = run(
+        "public-web",
+        None,
+        None,
+        tmp_path / "work",
+        jobs,
+        "cmp-1",
+        1,
+        attempts=2,
+        split="val",
+        compare_revs=("a" * 40, "b" * 40),
+    )
+    arm_a, arm_b = "public-treatment-aaaaaaaa", "public-treatment-bbbbbbbb"
+    assert statuses == {arm_a: 0, arm_b: 0}
+    assert generated == [(None, "val", "a" * 40), (None, "val", "b" * 40)]
+
+    manifest = json.loads((jobs / "run-cmp-1.json").read_text())
+    assert manifest[arm_a]["split"] == "val"
+    assert manifest[arm_a]["source_ref"] == "a" * 40
+    assert manifest[arm_b]["source_ref"] == "b" * 40
+    assert manifest[arm_a]["pairs"]["with"] == arm_b
+    assert manifest[arm_a]["pairs"]["first"] == manifest[arm_b]["pairs"]["first"]
+
+    plan = json.loads((jobs / f"{arm_a}-cmp-1/task-plan.json").read_text())
+    assert plan["alpha"]["metadata"]["split"] == "val"
+    assert plan["alpha"]["metadata"]["xwebmcp_sha"] == "a" * 40
+
+    assert len(started) == 8
+    for first, second in zip(started[::2], started[1::2], strict=True):
+        assert first[1] == second[1] and {first[0], second[0]} == {arm_a, arm_b}

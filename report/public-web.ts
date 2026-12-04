@@ -7,8 +7,10 @@ import {
   number,
   object,
   overSpend,
+  presentSplits,
   readJson,
   readJsonIfPresent,
+  splitRank,
   string,
   summarizeArm,
 } from "./results";
@@ -293,6 +295,20 @@ export function isPublicWeb(arms: BenchmarkArm[]): boolean {
   );
 }
 
+function taskSplits(arms: BenchmarkArm[]): Map<string, string> {
+  const splits = new Map<string, string>();
+  for (const arm of arms) {
+    for (const trial of arm.trials) {
+      if (trial.split) splits.set(trial.taskName, trial.split);
+    }
+    for (const [task, plan] of Object.entries(arm.taskPlan)) {
+      const split = string(plan.metadata.split);
+      if (split) splits.set(task, split);
+    }
+  }
+  return splits;
+}
+
 export function summarizePublicWeb(arms: BenchmarkArm[]) {
   const gradings = taskGradings(arms.flatMap((arm) => arm.trials));
   for (const arm of arms) {
@@ -301,6 +317,7 @@ export function summarizePublicWeb(arms: BenchmarkArm[]) {
       if (grading) gradings.set(task, grading);
     }
   }
+  const splits = taskSplits(arms);
   return arms.map((arm) => {
     const counts = new Map(
       Object.entries(arm.taskPlan).map(([task, plan]) => [task, plan.attempts]),
@@ -311,12 +328,53 @@ export function summarizePublicWeb(arms: BenchmarkArm[]) {
         ...arm.trials.map((trial) => trial.taskName),
       ]),
     ].sort();
+    const armSplitNames = [
+      ...new Set(tasks.flatMap((task) => splits.get(task) ?? [])),
+    ];
+    const splitGroups =
+      armSplitNames.length === 0
+        ? []
+        : [
+            ...armSplitNames,
+            ...(tasks.some((task) => !splits.has(task)) ? ["unknown"] : []),
+          ].sort(
+            (left, right) =>
+              splitRank(left) - splitRank(right) || left.localeCompare(right),
+          );
     return {
       arm: arm.name,
       configuration: summarizeArm(arm).configuration,
       ...publicWebStats(arm.trials, gradings, {
         counts,
         total: arm.nTotalTrials,
+      }),
+      splits: splitGroups.map((split) => {
+        const splitTasks = tasks.filter(
+          (task) => (splits.get(task) ?? "unknown") === split,
+        );
+        const splitTaskSet = new Set(splitTasks);
+        const splitTrials = arm.trials.filter((trial) =>
+          splitTaskSet.has(trial.taskName),
+        );
+        const splitCounts = new Map(
+          splitTasks.flatMap((task) => {
+            const planned = counts.get(task);
+            return planned === undefined ? [] : [[task, planned]];
+          }),
+        );
+        const splitTotal =
+          splitCounts.size === splitTasks.length
+            ? [...splitCounts.values()].reduce((sum, count) => sum + count, 0)
+            : arm.trials.length === arm.nTotalTrials
+              ? splitTrials.length
+              : null;
+        return {
+          split,
+          ...publicWebStats(splitTrials, gradings, {
+            counts: splitCounts,
+            total: splitTotal,
+          }),
+        };
       }),
       tasks: tasks.map((task) => {
         const trials = arm.trials.filter((trial) => trial.taskName === task);
@@ -325,6 +383,7 @@ export function summarizePublicWeb(arms: BenchmarkArm[]) {
           (arm.trials.length === arm.nTotalTrials ? trials.length : null);
         return {
           task,
+          split: splits.get(task),
           grading: gradings.has(task) ? [gradings.get(task) as string] : [],
           placebo:
             arm.taskPlan[task]?.metadata.stage === "gap" ||
@@ -595,6 +654,47 @@ function renderPairs(arms: BenchmarkArm[]): string[] {
 
 export function renderPublicWeb(arms: BenchmarkArm[]): string {
   const summaries = summarizePublicWeb(arms);
+  const runSplits = presentSplits(arms);
+  const perSplit =
+    runSplits.length > 1
+      ? [
+          "",
+          "### Per split",
+          "",
+          table(
+            [
+              "Split",
+              "Arm",
+              "Recorded / intended",
+              "Checked pass (95% CI)",
+              "Format-only pass",
+              "Median agent time",
+              "Median agent time (passes)",
+            ],
+            summaries
+              .flatMap((s) =>
+                s.splits.map((entry) => ({ arm: s.arm, ...entry })),
+              )
+              .sort(
+                (a, b) =>
+                  splitRank(a.split) - splitRank(b.split) ||
+                  a.split.localeCompare(b.split) ||
+                  a.arm.localeCompare(b.arm),
+              )
+              .map((entry) => [
+                entry.split,
+                entry.arm,
+                `${entry.recorded}/${entry.intended ?? "?"}`,
+                rate(entry.checked),
+                entry.formatOnly.intended === null
+                  ? "—"
+                  : `${entry.formatOnly.passes}/${entry.formatOnly.intended}`,
+                seconds(entry.medianAgentMs),
+                seconds(entry.medianPassedAgentMs),
+              ]),
+          ),
+        ]
+      : [];
   const paired = renderPairs(arms);
   const flagged = summaries.flatMap((s) =>
     s.flagged.map(
@@ -659,6 +759,7 @@ export function renderPublicWeb(arms: BenchmarkArm[]): string {
         `${s.recordedCostUsd === undefined ? "—" : `$${s.recordedCostUsd.toFixed(4)}`} (${s.pricedTrials}/${s.recorded})`,
       ]),
     ),
+    ...perSplit,
     ...paired,
     "",
     "### Per task",
@@ -667,6 +768,7 @@ export function renderPublicWeb(arms: BenchmarkArm[]): string {
       [
         "Task",
         "Arm",
+        ...(runSplits.length > 0 ? ["Split"] : []),
         "Grading",
         "Pass / intended (95% CI)",
         "Stopped by",
@@ -680,6 +782,7 @@ export function renderPublicWeb(arms: BenchmarkArm[]): string {
         .map((t) => [
           t.placebo ? `${t.task} (placebo)` : t.task,
           t.arm,
+          ...(runSplits.length > 0 ? [t.split ?? "unknown"] : []),
           t.grading.join(", ") || "unknown",
           rate({
             passes: t.passes,
@@ -724,9 +827,15 @@ export function renderPublicWeb(arms: BenchmarkArm[]): string {
       ),
     ),
   ];
+  const splitFooter =
+    runSplits.length === 1
+      ? ` Split: ${runSplits[0]}.`
+      : runSplits.length > 1
+        ? ` Splits: ${runSplits.join(", ")}.`
+        : "";
   lines.push(
     "",
-    `Task/tool source: ${revisions.join(", ") || "unavailable"}. Kernel MCP source: ${mcpRevisions.join(", ") || "unavailable"}.`,
+    `Task/tool source: ${revisions.join(", ") || "unavailable"}. Kernel MCP source: ${mcpRevisions.join(", ") || "unavailable"}.${splitFooter}`,
   );
   return lines.join("\n");
 }

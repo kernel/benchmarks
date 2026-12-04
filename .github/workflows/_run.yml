@@ -17,6 +17,16 @@ on:
         required: false
         default: all
         type: string
+      split:
+        description: Task split to run (train, val, test, or all)
+        required: false
+        default: ""
+        type: string
+      compare_revs:
+        description: Two comma-separated suite source revisions (revA,revB) to compare as a matched pair
+        required: false
+        default: ""
+        type: string
       concurrency:
         description: Concurrent trials per arm
         required: false
@@ -99,6 +109,8 @@ jobs:
         env:
           ARMS: ${{ inputs.arms }}
           TASKS: ${{ inputs.tasks }}
+          SPLIT: ${{ inputs.split }}
+          COMPARE_REVS: ${{ inputs.compare_revs }}
           CONCURRENCY: ${{ inputs.concurrency }}
           ATTEMPTS: ${{ inputs.attempts }}
           RUNNER: ${{ inputs.runner }}
@@ -111,6 +123,8 @@ jobs:
           echo "experiment=$BENCHMARK_NAME-$run_id" >>"$GITHUB_OUTPUT"
           args=(--tasks "$TASKS" --concurrency "$CONCURRENCY" --attempts "$ATTEMPTS" --jobs-dir "$jobs_dir" --run-id "$run_id")
           [[ -n "$ARMS" ]] && args+=(--arms "$ARMS")
+          [[ -n "$SPLIT" ]] && args+=(--split "$SPLIT")
+          [[ -n "$COMPARE_REVS" ]] && args+=(--compare-revs "$COMPARE_REVS")
           [[ -n "$RUNNER" ]] && args+=(--runner "$RUNNER")
           [[ -n "$MODEL" ]] && args+=(--model "$MODEL")
           [[ -n "$TOOLSET_REF" ]] && args+=(--toolset-ref "$TOOLSET_REF")

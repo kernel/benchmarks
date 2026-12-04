@@ -158,8 +158,24 @@ Prepare all arms without credentials, then smoke-test one task before a full pai
 
 ```bash
 uv run bench prepare public-web --out /tmp/public-web
+uv run bench prepare public-web --split train --out /tmp/public-web-train
 uv run bench run public-web --tasks github-merged-pr --attempts 1 --concurrency 1
-gh workflow run public-web.yml -f tasks=all -f attempts=5 -f concurrency=5
+gh workflow run public-web.yml -f split=all -f tasks=all -f attempts=5 -f concurrency=5
+```
+
+Tasks in [suites/public-web/source.toml](suites/public-web/source.toml) are partitioned into
+disjoint `train`, `val`, and `test` splits. `--split` selects `train`, `val`, `test`, or `all`
+(default: `all`). Combining a specific `--split` with explicit `--tasks` succeeds only when
+every listed task belongs to that split; tasks outside the split fail before any browser starts.
+When multiple splits are present in a run, the Markdown report adds a per-split breakdown table,
+and every trial records its split in `task-plan.json`, `source.json`, and Braintrust metadata.
+
+To compare two `xwebmcp` revisions or local checkouts on the same split in the same live-web
+window, pass `--compare-revs <revA>,<revB>`. By default this runs `public-treatment` at both
+revisions as back-to-back matched pairs in randomized balanced AB/BA order:
+
+```bash
+uv run bench run public-web --split val --compare-revs <shaA>,<shaB> --attempts 3 --concurrency 3
 ```
 
 #### Switching models and providers
