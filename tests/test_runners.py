@@ -119,7 +119,7 @@ def test_cli_passes_runner_and_model_to_the_harness(command, tmp_path, monkeypat
     if command == "prepare":
         args += ["--out", str(tmp_path)]
     assert cli.main(args) == 0
-    expected = {"runner": "pi", "model": "openai/gpt-5.4"}
+    expected = {"runner": "pi", "model": "openai/gpt-5.4", "split": "all", "compare_revs": None}
     assert calls == [expected if command == "prepare" else {**expected, "unpaired": False}]
 
 

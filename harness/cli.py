@@ -16,6 +16,17 @@ def _split(value: str | None) -> list[str] | None:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def _compare_revs(value: str | None) -> tuple[str, str] | None:
+    if not value:
+        return None
+    parts = [part.strip() for part in value.split(",")]
+    if len(parts) != 2 or not all(parts):
+        raise SystemExit("--compare-revs expects two comma-separated revisions or paths: revA,revB")
+    if parts[0] == parts[1]:
+        raise SystemExit("--compare-revs requires two distinct revisions or paths")
+    return parts[0], parts[1]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bench")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -27,6 +38,16 @@ def main(argv: list[str] | None = None) -> int:
             "--arms", help="comma-separated arm names (default: all in the benchmark)"
         )
         command.add_argument("--tasks", default="all", help="comma-separated task IDs, or all")
+        command.add_argument(
+            "--split",
+            default="all",
+            choices=("all", "train", "val", "test"),
+            help="task split to run: train, val, test, or all (default: all)",
+        )
+        command.add_argument(
+            "--compare-revs",
+            help="two comma-separated suite source revisions or local paths (revA,revB) to run as a matched pair",
+        )
         command.add_argument("--toolset-ref", help="git ref for toolsets built from source")
         command.add_argument(
             "--runner", help="runner preset from runners/, applied to every selected arm"
@@ -52,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     arms = _split(args.arms)
     tasks = _split(args.tasks)
+    compare_revs = _compare_revs(args.compare_revs)
 
     if args.command == "prepare":
         for item in prepare(
@@ -62,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
             args.toolset_ref,
             runner=args.runner,
             model=args.model,
+            split=args.split,
+            compare_revs=compare_revs,
         ):
             print(
                 f"{item.arm.name}: {item.dataset} ({item.arm.agent}@{item.arm.agent_version}, {item.arm.model})"
@@ -82,6 +106,8 @@ def main(argv: list[str] | None = None) -> int:
             runner=args.runner,
             model=args.model,
             unpaired=args.unpaired,
+            split=args.split,
+            compare_revs=compare_revs,
         )
     for arm, status in statuses.items():
         print(f"{arm}: harbor exited {status} -> {args.jobs_dir / f'{arm}-{args.run_id}'}")

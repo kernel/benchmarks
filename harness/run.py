@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from harness import pairs, preflight
@@ -32,6 +33,65 @@ class PreparedArm:
     arm: Arm
     dataset: Path
     configurations: dict
+    source_ref: str | None = None
+
+
+def _generate_suite(
+    suite,
+    suite_name: str,
+    task_ids: list[str] | None,
+    out_dir: Path,
+    *,
+    split: str | None = None,
+    source_ref: str | None = None,
+) -> list[Path]:
+    params = inspect.signature(suite.generate).parameters
+    kwargs: dict = {}
+    if split is not None and split != "all":
+        if "split" not in params:
+            raise SystemExit(f"Suite {suite_name!r} does not support --split")
+        kwargs["split"] = split
+    elif split is not None and "split" in params:
+        kwargs["split"] = split
+    if source_ref is not None:
+        if "source_ref" not in params:
+            raise SystemExit(f"Suite {suite_name!r} does not support --compare-revs")
+        kwargs["source_ref"] = source_ref
+    task_dirs = suite.generate(task_ids, out_dir, **kwargs)
+    if not task_dirs:
+        raise SystemExit("The suite generated no tasks")
+    return task_dirs
+
+
+def _select_compare_arm(benchmark_arms: list[str], arm_names: list[str] | None) -> str:
+    if arm_names:
+        if len(arm_names) != 1:
+            raise SystemExit(
+                "--compare-revs compares one arm across two revisions; pass at most one arm in --arms"
+            )
+        return arm_names[0]
+    if "public-treatment" in benchmark_arms:
+        return "public-treatment"
+    if len(benchmark_arms) == 1:
+        return benchmark_arms[0]
+    raise SystemExit("--compare-revs requires --arms to name one arm for this benchmark")
+
+
+def _prepare_arm(
+    arm: Arm,
+    base: Path,
+    work_dir: Path,
+    toolset_ref: str | None,
+    source_ref: str | None = None,
+) -> PreparedArm:
+    dataset = work_dir / "arms" / arm.name
+    shutil.copytree(base, dataset)
+    arm_tasks = sorted(path for path in dataset.iterdir() if path.is_dir())
+    configurations = configure_tasks(arm_tasks, arm.browser)
+    load_toolset(arm.toolset).apply(
+        arm_tasks, ref=toolset_ref or arm.toolset_ref, **arm.toolset_args
+    )
+    return PreparedArm(arm, dataset, configurations, source_ref=source_ref)
 
 
 def prepare(
@@ -42,27 +102,29 @@ def prepare(
     toolset_ref: str | None = None,
     runner: str | None = None,
     model: str | None = None,
+    split: str | None = None,
+    compare_revs: tuple[str, str] | None = None,
 ) -> list[PreparedArm]:
     benchmark = load_benchmark(benchmark_name)
-    arms = [load_arm(name, runner=runner, model=model) for name in (arm_names or benchmark.arms)]
     suite = load_suite(benchmark.suite)
 
-    base = work_dir / "tasks"
-    task_dirs = suite.generate(task_ids, base)
-    if not task_dirs:
-        raise SystemExit("The suite generated no tasks")
+    if compare_revs is not None:
+        rev_a, rev_b = compare_revs
+        base_arm_name = _select_compare_arm(benchmark.arms, arm_names)
+        base_arm = load_arm(base_arm_name, runner=runner, model=model)
+        name_a, name_b = pairs.revision_pair_arms(base_arm.name, rev_a, rev_b)
+        prepared = []
+        for arm_name, rev in ((name_a, rev_a), (name_b, rev_b)):
+            arm = replace(base_arm, name=arm_name)
+            base = work_dir / "tasks" / arm_name
+            _generate_suite(suite, benchmark.suite, task_ids, base, split=split, source_ref=rev)
+            prepared.append(_prepare_arm(arm, base, work_dir, toolset_ref, source_ref=rev))
+        return prepared
 
-    prepared = []
-    for arm in arms:
-        dataset = work_dir / "arms" / arm.name
-        shutil.copytree(base, dataset)
-        arm_tasks = sorted(path for path in dataset.iterdir() if path.is_dir())
-        configurations = configure_tasks(arm_tasks, arm.browser)
-        load_toolset(arm.toolset).apply(
-            arm_tasks, ref=toolset_ref or arm.toolset_ref, **arm.toolset_args
-        )
-        prepared.append(PreparedArm(arm, dataset, configurations))
-    return prepared
+    arms = [load_arm(name, runner=runner, model=model) for name in (arm_names or benchmark.arms)]
+    base = work_dir / "tasks"
+    _generate_suite(suite, benchmark.suite, task_ids, base, split=split)
+    return [_prepare_arm(arm, base, work_dir, toolset_ref) for arm in arms]
 
 
 def task_limits(dataset: Path) -> dict[str, dict]:
@@ -105,11 +167,14 @@ def run(
     runner: str | None = None,
     model: str | None = None,
     unpaired: bool = False,
+    split: str | None = None,
+    compare_revs: tuple[str, str] | None = None,
 ) -> dict[str, int]:
     """Run every arm in parallel and return each arm's Harbor exit status.
 
     Arms the benchmark pairs run as matched pairs, `concurrency` pairs at a
-    time, unless `unpaired` is set; every other arm is one Harbor job.
+    time, unless `unpaired` is set; every other arm is one Harbor job. When
+    `compare_revs` is set, the two revision arms run as a matched pair.
 
     `jobs_dir/run-<run_id>.json` maps each arm to its Harbor job directory,
     browser configurations, task limits, pair order and exit status. It is
@@ -122,9 +187,23 @@ def run(
     benchmark = load_benchmark(benchmark_name)
     load_suite(benchmark.suite).preflight()
     prepared = prepare(
-        benchmark_name, arm_names, task_ids, work_dir, toolset_ref, runner=runner, model=model
+        benchmark_name,
+        arm_names,
+        task_ids,
+        work_dir,
+        toolset_ref,
+        runner=runner,
+        model=model,
+        split=split,
+        compare_revs=compare_revs,
     )
     by_name = {item.arm.name: item for item in prepared}
+    if unpaired:
+        pair_defs: list[tuple[str, str]] = []
+    elif compare_revs is not None:
+        pair_defs = [(prepared[0].arm.name, prepared[1].arm.name)]
+    else:
+        pair_defs = benchmark.pairs
     plans = {
         arms: pairs.plan(
             sorted(path.name for path in by_name[arms[0]].dataset.iterdir() if path.is_dir()),
@@ -132,7 +211,7 @@ def run(
             arms,
             f"{run_id}:{arms[0]}",
         )
-        for arms in ([] if unpaired else benchmark.pairs)
+        for arms in pair_defs
         if all(name in by_name for name in arms)
     }
     orders = {
@@ -157,6 +236,8 @@ def run(
             },
             "limits": task_limits(item.dataset),
             "pairs": orders.get(item.arm.name),
+            **({"split": split} if split is not None else {}),
+            **({"source_ref": item.source_ref} if item.source_ref is not None else {}),
         }
         for item in prepared
     }

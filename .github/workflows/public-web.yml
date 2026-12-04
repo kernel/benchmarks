@@ -3,11 +3,19 @@ name: Public web browser approaches
 on:
   workflow_dispatch:
     inputs:
+      split:
+        description: Task split to run
+        type: choice
+        options: [all, train, val, test]
+        default: all
       tasks:
         description: Comma-separated task IDs, or all
         default: all
       arms:
         description: Comma-separated arm names, or empty for all three
+        default: ""
+      compare_revs:
+        description: Optional revA,revB to compare two xwebmcp revisions as a matched pair
         default: ""
       runner:
         description: Agent runner preset (pi keeps one agent loop across providers)
@@ -32,8 +40,10 @@ jobs:
     uses: ./.github/workflows/_run.yml
     with:
       benchmark: public-web
+      split: ${{ inputs.split }}
       tasks: ${{ inputs.tasks }}
       arms: ${{ inputs.arms }}
+      compare_revs: ${{ inputs.compare_revs }}
       runner: ${{ inputs.runner }}
       model: ${{ inputs.model }}
       attempts: ${{ inputs.attempts }}

@@ -56,6 +56,7 @@ export interface BenchmarkTrial {
   kernelMcpSha?: string;
   sourceRevision?: string;
   taskGrading?: string;
+  split?: string;
   // What the suite's verifier recorded about the task, and the trial's matched pair.
   taskInfo: JsonObject;
   pair?: JsonObject;
@@ -399,6 +400,7 @@ function parseTrial(
       string(metadata.kernel_mcp_server_sha),
     sourceRevision: string(sourceInfo.sha),
     taskGrading: string(sourceInfo.grading),
+    split: string(sourceInfo.split) ?? string(metadata.split),
     taskInfo: sourceInfo,
     pair: existsSync(pairPath) ? readJson(pairPath) : undefined,
     dir: trialDir,
@@ -482,6 +484,29 @@ export function readBenchmarkArm(input: ArmInput): BenchmarkArm {
     taskPlan,
     trials,
   };
+}
+
+export const SPLIT_ORDER = ["train", "val", "test"] as const;
+
+export function splitRank(name: string): number {
+  const index = SPLIT_ORDER.indexOf(name as (typeof SPLIT_ORDER)[number]);
+  return index === -1 ? SPLIT_ORDER.length : index;
+}
+
+export function presentSplits(arms: BenchmarkArm[]): string[] {
+  return [
+    ...new Set(
+      arms.flatMap((arm) => [
+        ...Object.values(arm.taskPlan).flatMap(
+          (task) => string(task.metadata.split) ?? [],
+        ),
+        ...arm.trials.flatMap((trial) => trial.split ?? []),
+      ]),
+    ),
+  ].sort(
+    (left, right) =>
+      splitRank(left) - splitRank(right) || left.localeCompare(right),
+  );
 }
 
 export function median(values: number[]): number | undefined {

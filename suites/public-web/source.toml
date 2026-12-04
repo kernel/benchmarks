@@ -1,19 +1,24 @@
 repository = "https://github.com/kernel/xwebmcp"
 revision = "3172efa41938398af1ce8ab8e6221a871eccfb04"
 
-tasks = [
-  "github-repo-details",
-  "github-merged-pr",
-  "github-top-repos-for-topic",
-  "booking-house-rules",
-  "google-flights-cheapest-fare",
-  "delta-cart-main-classic",
-  "target-search-first-result",
-  "steam-compare-series",
-  # No tool at this revision reads a release, so treatment should gain nothing here.
-  "github-latest-release",
-]
-
 # A trial whose recorded model cost exceeds this is not counted as a pass. It matches the
 # default per-trial spend cap of xwebmcp's own runner.
 max_cost_usd = 2.0
+
+[splits]
+train = [
+  "github-repo-details",
+  "booking-house-rules",
+  "target-search-first-result",
+]
+val = [
+  "github-merged-pr",
+  "google-flights-cheapest-fare",
+  "steam-compare-series",
+]
+test = [
+  "github-top-repos-for-topic",
+  "delta-cart-main-classic",
+  # No tool at this revision reads a release, so treatment should gain nothing here.
+  "github-latest-release",
+]
