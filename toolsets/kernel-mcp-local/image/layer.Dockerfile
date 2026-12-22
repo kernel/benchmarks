@@ -9,8 +9,10 @@ WORKDIR /opt/kernel-mcp-server
 COPY kernel-mcp-local/source/package.json kernel-mcp-local/source/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY kernel-mcp-local/source/ ./
-# The server is only reached with a project API key, so Clerk gets placeholders.
-ENV CLERK_SECRET_KEY=sk_test_kernel_mcp_benchmark_local_only \
+# The server is only reached with a project API key, so Clerk gets placeholders,
+# and a local origin turns off the native OAuth that Kernel's own origins require.
+ENV MANAGED_AUTH_APP_ORIGIN=http://127.0.0.1:3002 \
+    CLERK_SECRET_KEY=sk_test_kernel_mcp_benchmark_local_only \
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_YmVuY2htYXJrLmNsZXJrLmFjY291bnRzLmRldiQ \
     KERNEL_CLI_PROD_CLIENT_ID=kernel-mcp-benchmark \
     KERNEL_CLI_STAGING_CLIENT_ID=kernel-mcp-benchmark \
